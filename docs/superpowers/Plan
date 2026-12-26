@@ -1,0 +1,120 @@
+GwaBaBa: implementation plan
+Prepared 26 December 2026 · For whoever builds it
+For agentic workers: REQUIRED SUB-SKILL: use superpowers:subagent-driven-development or superpowers:executing-plans to implement this task by task. Steps use checkbox syntax.
+Goal: a verified UFS campus community with four separated categories, in a closed pilot by 1 February 2027.
+Architecture: a React single-page app on Supabase. The database decides who can see, connect and message; screens only reflect it. Stage 1 is detailed below. Stages 2 to 5 are listed as tasks and get detailed steps when the stage before them works.
+Tech stack: React, TypeScript, Vite, Tailwind, Supabase (Postgres, Auth, Storage, Realtime), pgTAP, Vitest, Testing Library, Playwright.
+Spec: first-version design and PRD.
+Global constraints
+• Colours: #845EC2, #20C997, #212529; neutrals #FFFFFF, #F8F9FA, #F1F3F5, #495057.
+• Montserrat 700 to 800 for headings, Open Sans 400 to 600 for body. Logo text is exactly GwaBaBa.
+• Categories are exactly study, gym, social, romantic.
+• Romantic is opt-in and 18+. No swipe deck, fake numbers or fake features.
+• Access rules on every table. No service key in the browser.
+• Respect prefers-reduced-motion. No raw errors shown to users.
+Review focus
+1.  A suspended user with an open session tries to send: refused (Task 8).
+2.  Two students request each other at once: one connection (Task 5).
+3.  Romantic is turned off after connecting: new romantic messages are refused (Task 6).
+4.  Lookalike or upper-case email domains: lookalike refused, upper case accepted (Task 2).
+5.  Age boundary: 18 today is allowed, one day younger is not (Task 4).
+File structure
+Path	Holds
+supabase/migrations/	One SQL file per task
+supabase/tests/	pgTAP rule tests and helpers.sql
+src/lib/supabase.ts	The single Supabase client
+src/features/<name>/	Screens, data calls and tests for one feature
+src/ui/	Shared buttons, fields and states
+src/styles/tokens.css	Colours and type
+e2e/	Playwright journeys
+Stage 1: thin working journey (by 10 January)
+Task 1: Project setup
+Files: create the Vite app, src/styles/tokens.css, src/ui/Logo.tsx, src/ui/Logo.test.tsx, src/lib/supabase.ts.
+Produces: supabase: SupabaseClient, <Logo />, commands npm test and supabase test db.
+[ ] Write Logo.test.tsx: expect(screen.getByText('GwaBaBa')).toBeInTheDocument()
+[ ] Run npm test; it fails because Logo is missing
+[ ] Add the app, tokens, client and Logo
+[ ] Run npm test; it passes. Commit
+Task 2: Sign-up and login
+Files: create supabase/migrations/001_email_domains.sql, supabase/tests/001_email.sql, src/features/auth/.
+Produces: table allowed_email_domains(domain text primary key); public.email_allowed(email text) returns boolean; a before-user-created hook using it; routes /signup, /login.
+[ ] Write tests with students.test as the only allowed domain: ok(email_allowed('a@students.test')), ok(email_allowed('A@STUDENTS.TEST')), ok(not email_allowed('a@students.test.evil.com')), ok(not email_allowed('a@evilstudents.test'))
+[ ] Run supabase test db; it fails
+[ ] Add the function, hook and magic-link screens
+[ ] Tests pass, and a refused address shows a friendly message. Commit
+The real domain is added as a row once confirmed.
+Task 3: Profiles and protected fields
+Files: create 002_profiles.sql, supabase/tests/helpers.sql, 002_profiles.sql test, src/features/onboarding/.
+Produces: profiles as in the brief plus suspended_at timestamptz; private_details(user_id uuid primary key, date_of_birth date not null); test helpers tests.create_user(email text, dob date) returns uuid and tests.act_as(uid uuid); route /onboarding.
+[ ] Test as a normal user: throws_ok for updating is_admin, trust_score, verification_level, is_plus_member, suspended_at; throws_ok for inserting a profile with is_admin = true; is_empty when reading another user’s private_details
+[ ] Run; it fails
+[ ] Add tables and column grants: users write only name, faculty, year, bio and avatar; build onboarding
+[ ] Tests pass. Commit
+Task 4: Categories and visibility
+Files: create 003_visibility.sql and its test, src/features/discover/, src/features/profile/.
+Consumes: Task 3 helpers.
+Produces: intent_profiles as in the brief; blocks(blocker_id uuid, blocked_id uuid); romantic_preferences(user_id uuid, gender text, interested_in text[]), readable by its owner only; is_adult(uid uuid) returns boolean; can_discover(target uuid, cat text) returns boolean; routes /discover/:category, /profile/:id.
+Rule: the target has the category on, neither is blocked or suspended. For romantic, both also have it on, are 18+ and each matches the other’s preferences. A profile row is readable only by its owner, an admin, a viewer who can discover it, or an existing connection.
+[ ] Test: a user with Romantic off gets false from can_discover(x,'romantic') and cannot read a romantic-only profile
+[ ] Test: turning on romantic under 18 raises an error; born exactly 18 years ago today succeeds; one day later fails
+[ ] Run; it fails
+[ ] Add rules and the Study discovery and profile screens
+[ ] Tests pass. Commit
+Task 5: Connections and blocking
+Files: create 004_connections.sql and its test, src/features/connections/.
+Consumes: can_discover, blocks.
+Produces: connections with check (user_a < user_b) and unique (category, user_a, user_b); request_connection(target uuid, cat text) returns uuid; respond_to_connection(conn uuid, accept boolean) returns void; block_user(target uuid) returns void. No direct table writes.
+[ ] Test: A requests B, then B requests A: both calls return the same id and count(*) = 1
+[ ] Test: the initiator cannot accept their own request; after block_user, every category connection is blocked and request_connection throws
+[ ] Run; it fails
+[ ] Add functions, the Connect button (Connect, Request Sent ✓, Connected) and Block on profiles
+[ ] Tests pass. Commit
+Task 6: Messaging
+Files: create 005_messages.sql and its test, src/features/messages/.
+Consumes: connections, blocks.
+Produces: messages as in the brief, content 1 to 2000 characters; routes /messages, /messages/:connectionId.
+[ ] Test: insert succeeds only for a participant on an accepted connection; outsiders read zero rows
+[ ] Test: after either person turns Romantic off, a romantic insert throws; history stays readable
+[ ] Run; it fails
+[ ] Add rules, the thread screen with Realtime, the category starter prompt and Block
+[ ] Tests pass. Commit
+Task 7: Reporting
+Files: create 006_reports.sql and its test, src/features/reports/.
+Produces: reports as in the brief plus message_id, message_snapshot text, outcome text check (outcome in ('dismissed','action_taken')), escalated boolean default false; submit_report(target uuid, reason text, description text, conn uuid, msg uuid) returns uuid; route /report/:userId.
+Reasons: Harassment, Threats, Stalking, Abuse, Hate speech, Impersonation, Scam, Spam, Other.
+[ ] Test: a report on a message stores its text in message_snapshot; reporting a message from someone else’s chat throws; users cannot read others’ reports
+[ ] Run; it fails
+[ ] Add the function, the form and report links on profile, connection and message
+[ ] Tests pass. Commit
+Task 8: Admin review and suspension
+Files: create 007_admin.sql and its test, src/features/admin/.
+Consumes: reports, profiles.suspended_at.
+Produces: admin_list_reports(), admin_get_report_context(report uuid) (reported message and 5 either side), admin_review_report(report uuid), admin_escalate_report(report uuid), admin_resolve_report(report uuid, outcome text, suspend boolean); route /admin.
+[ ] Test: every admin function throws for a non-admin
+[ ] Test: after suspension, the user’s insert into messages and request_connection both throw, and can_discover on them is false
+[ ] Run; it fails
+[ ] Add functions and a plain admin screen
+[ ] Tests pass. Commit
+Task 9: Whole journey check
+Files: create e2e/journey.spec.ts.
+[ ] Write one test: two students sign up, connect in Study, exchange a message; one reports and blocks; an admin suspends the other; await expect(page.getByText('Request Sent ✓')).toBeVisible() along the way
+[ ] Run npx playwright test; fix failures until it passes on a phone-sized and a desktop screen. Commit
+Stage 2: all categories (by 24 January)
+Task	Done when
+10. Full onboarding with photo and preferences	All ten steps of the brief work on a phone
+11. Gym, Social and Romantic discovery with filters	Separation tests pass for every category
+12. Settings and visibility	Each category shows Visible or Hidden and takes effect at once
+13. Account deletion	The retention decision is made and a tested user can delete
+14. Simple Trust Score	50, plus 10 each for bio, photo, and faculty with year; explanation shown
+15. Safe Zones	Only confirmed campus locations are listed
+Stage 3: polish and legal (by 31 January)
+Task	Done when
+16. Landing page and Plus screen	Purpose is clear at first sight; payments say Coming soon
+17. Terms and Privacy Policy	Reviewed text is published
+18. Loading, empty and error states, motion	Reduced motion is honoured
+19. Accessibility and performance pass	Keyboard journey and contrast checks pass
+Stages 4 and 5: pilot and launch
+Task	Done when
+20. Closed pilot, 1 to 14 February	Invited students only; serious problems fixed
+21. Open launch, 15 February	All launch checks in the design pass and a moderator is on duty
+The pilot needs an invite list, added as part of Task 19.
